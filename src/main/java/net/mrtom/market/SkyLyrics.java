@@ -11,6 +11,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -173,7 +174,7 @@ public class SkyLyrics {
         float scale = config.lyricsSize * 0.015f;
         pose.pushPose();
         pose.translate(anchor.x - camera.x, anchor.y - camera.y, anchor.z - camera.z);
-        pose.mulPose(cameraState.orientation);
+        pose.mulPose(new Matrix4f().rotation(cameraState.orientation));
         pose.scale(scale, -scale, scale);
         List<FormattedCharSequence> rows = mc.font.split(Component.literal(shown), 200);
         float y = 0;
