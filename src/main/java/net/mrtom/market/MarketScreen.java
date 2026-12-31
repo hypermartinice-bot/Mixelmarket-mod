@@ -31,15 +31,25 @@ public class MarketScreen extends Screen {
     // Faengt den Kopier-Button ab und merkt sich den Befehl in der Adresse
     private static final String HOOK = """
             (() => {
-              if (window.__mcHook || !navigator.clipboard) return;
+              if (window.__mcHook) return;
               window.__mcHook = true;
               const send = t => {
                 if (!String(t).trim().startsWith('/p warp ')) return false;
                 history.replaceState(history.state, '', '#mcwarp=' + Date.now() + '=' + encodeURIComponent(String(t).trim()));
                 return true;
               };
-              const write = navigator.clipboard.writeText.bind(navigator.clipboard);
-              navigator.clipboard.writeText = t => send(t) ? Promise.resolve() : write(t);
+              // Der Befehl steht schon im Tooltip vom Button
+              document.addEventListener('click', e => {
+                const el = e.target.closest && e.target.closest('[title],[aria-label]');
+                if (!el) return;
+                const text = (el.getAttribute('title') || '') + ' ' + (el.getAttribute('aria-label') || '');
+                const found = text.match(/\\/p warp \\S+ \\S+/);
+                if (found) send(found[0]);
+              }, true);
+              if (navigator.clipboard) {
+                const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+                navigator.clipboard.writeText = t => { send(t); return write(t); };
+              }
               document.addEventListener('copy', () => {
                 const a = document.activeElement;
                 send(a && a.value !== undefined ? a.value : String(getSelection()));
@@ -62,12 +72,13 @@ public class MarketScreen extends Screen {
     private final String url;
     private boolean loaded;
     private static String lastMarker = "";
+    private String clipboardBefore = "";
     private long lastMoveAt;
     private int pendingX = -1;
     private int pendingY = -1;
 
     // Groesste Breite, in der die Seite gerendert wird. Kleiner = weniger Lag
-    private static final int MAX_BROWSER_WIDTH = 1100;
+    private static final int MAX_BROWSER_WIDTH = 1600;
 
     public MarketScreen(String url) {
         super(Component.literal("Spielermarkt"));
@@ -109,7 +120,8 @@ public class MarketScreen extends Screen {
         if (!loaded) {
             loaded = true;
             // Gleiche Seite bleibt stehen, sonst neu laden
-            if (!browser.getCefBrowser().getURL().startsWith(url)) browser.getCefBrowser().loadURL(url);
+            boolean stays = url.equals(MARKET) ? onMarket() : browser.getCefBrowser().getURL().startsWith(url);
+            if (!stays) browser.getCefBrowser().loadURL(url);
         }
     }
 
@@ -123,11 +135,15 @@ public class MarketScreen extends Screen {
         if (onMarket()) {
             if (ticks++ % 10 == 0) js(HOOK);
             checkWarp();
+            checkClipboard();
         }
     }
 
     private boolean onMarket() {
-        return browser != null && browser.getCefBrowser().getURL().startsWith(MARKET);
+        if (browser == null) return false;
+        // Die Seite leitet auf mixelpixel.net/shops weiter, darum zaehlt die ganze Domain
+        String current = browser.getCefBrowser().getURL();
+        return current.matches("https://([a-z0-9-]+\\.)*mixelpixel\\.net([/?#].*)?");
     }
 
     private void js(String code) {
@@ -142,6 +158,17 @@ public class MarketScreen extends Screen {
         js("history.replaceState(history.state, '', location.pathname + location.search)");
         String command = java.net.URLDecoder.decode(marker.group(2).replace("+", "%2B"),
                 java.nio.charset.StandardCharsets.UTF_8);
+        warp(command);
+    }
+
+    // Zweiter Weg: die Seite hat den Befehl in die Zwischenablage kopiert
+    private void checkClipboard() {
+        if (System.currentTimeMillis() > armedUntil) return;
+        String text = minecraft.keyboardHandler.getClipboard().trim();
+        if (!text.equals(clipboardBefore)) warp(text);
+    }
+
+    private void warp(String command) {
         // Nur kurz nach einem eigenen Klick und nur echte Warp-Befehle
         if (System.currentTimeMillis() > armedUntil || !WARP.matcher(command).matches()) return;
         armedUntil = 0;
@@ -230,6 +257,7 @@ public class MarketScreen extends Screen {
         if (ready() && inside) {
             if (event.button() == 1) { // linke Maustaste (SDL)
                 if (onMarket()) js(HOOK);
+                clipboardBefore = minecraft.keyboardHandler.getClipboard().trim();
                 armedUntil = System.currentTimeMillis() + CLICK_WINDOW_MS;
             }
             browser.setFocus(true);

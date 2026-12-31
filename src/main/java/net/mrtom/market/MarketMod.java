@@ -26,8 +26,8 @@ public class MarketMod implements ClientModInitializer {
             dispatcher.register(ClientCommands.literal("market")
                     .executes(command -> open(MarketScreen.MARKET))
                     .then(ClientCommands.literal("vote")
-                            .then(ClientCommands.literal("1").executes(command -> open(MarketScreen.VOTE_1)))
-                            .then(ClientCommands.literal("2").executes(command -> open(MarketScreen.VOTE_2)))));
+                            .then(ClientCommands.literal("1").executes(command -> open(MarketScreen.VOTE_1 + "/" + playerName())))
+                            .then(ClientCommands.literal("2").executes(command -> open(MarketScreen.VOTE_2 + "/" + playerName())))));
         });
 
         // Erst im naechsten Tick oeffnen, sonst schliesst der Chat das Fenster wieder
@@ -41,6 +41,10 @@ public class MarketMod implements ClientModInitializer {
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
                 client.execute(MarketScreen::destroyBrowser));
+    }
+
+    private static String playerName() {
+        return Minecraft.getInstance().getUser().getName();
     }
 
     private static int open(String url) {
