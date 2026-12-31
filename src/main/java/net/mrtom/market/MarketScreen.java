@@ -14,16 +14,41 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.state.gui.BlitRenderState;
 import net.minecraft.network.chat.Component;
+import org.cef.browser.CefBrowser;
 import org.joml.Matrix3x2f;
+import org.lwjgl.sdl.SDLScancode;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MarketScreen extends Screen {
 
-    private static final String URL = "https://spielermarkt.mixelpixel.net";
+    static final String MARKET = "https://spielermarkt.mixelpixel.net";
+    static final String VOTE_1 = "https://minecraft-server.eu/vote/index/208F7";
+    static final String VOTE_2 = "https://minecraft-serverlist.net/vote/51076";
+
+    // Faengt den Kopier-Button ab und merkt sich den Befehl in der Adresse
+    private static final String HOOK = """
+            (() => {
+              if (window.__mcHook || !navigator.clipboard) return;
+              window.__mcHook = true;
+              const send = t => {
+                if (!String(t).trim().startsWith('/p warp ')) return false;
+                history.replaceState(history.state, '', '#mcwarp=' + Date.now() + '=' + encodeURIComponent(String(t).trim()));
+                return true;
+              };
+              const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+              navigator.clipboard.writeText = t => send(t) ? Promise.resolve() : write(t);
+              document.addEventListener('copy', () => {
+                const a = document.activeElement;
+                send(a && a.value !== undefined ? a.value : String(getSelection()));
+              });
+            })();
+            """;
+    private static final Pattern MARKER = Pattern.compile("#mcwarp=(\\d+)=(.+)$");
     private static final long SWIPE_MS = 450;
-    private static final long CLICK_WINDOW_MS = 1500;
+    private static final long CLICK_WINDOW_MS = 3000;
     // Nur genau solche Befehle werden ausgefuehrt, nichts anderes
     private static final Pattern WARP = Pattern.compile("/p warp [A-Za-z0-9_]{3,16} \\S{1,40}");
 
@@ -33,10 +58,20 @@ public class MarketScreen extends Screen {
     private long openedAt;
     private long closingAt;
     private long armedUntil;
-    private String savedClipboard;
+    private int ticks;
+    private final String url;
+    private boolean loaded;
+    private static String lastMarker = "";
+    private long lastMoveAt;
+    private int pendingX = -1;
+    private int pendingY = -1;
 
-    public MarketScreen() {
+    // Groesste Breite, in der die Seite gerendert wird. Kleiner = weniger Lag
+    private static final int MAX_BROWSER_WIDTH = 1100;
+
+    public MarketScreen(String url) {
         super(Component.literal("Spielermarkt"));
+        this.url = url;
     }
 
     static void destroyBrowser() {
@@ -50,30 +85,70 @@ public class MarketScreen extends Screen {
     private int panelY() { return height / 20; }
     private int panelW() { return width - 2 * panelX(); }
     private int panelH() { return height - 2 * panelY(); }
-    private double scale() { return minecraft.getWindow().getGuiScale(); }
+    private double scale() {
+        return Math.min(minecraft.getWindow().getGuiScale(), MAX_BROWSER_WIDTH / (double) panelW());
+    }
 
     @Override
     protected void init() {
         if (openedAt == 0) openedAt = System.currentTimeMillis();
         setupBrowser();
+        // Ohne das kommt beim Tippen nichts an
+        minecraft.textInputManager().startTextInput(this);
     }
 
     private void setupBrowser() {
         if (browser == null) {
             CompletableFuture<MCEFApi> future = MCEFApi.getInstanceFuture();
             if (!future.isDone() || future.isCompletedExceptionally()) return;
-            browser = future.join().createBrowser(URL, false);
+            browser = future.join().createBrowser(url, false);
+            loaded = true;
         }
-        // In echten Pixeln rendern, damit die Schrift scharf ist
         browser.resize((int) (panelW() * scale()), (int) (panelH() * scale()));
         browser.setFocus(true);
+        if (!loaded) {
+            loaded = true;
+            // Gleiche Seite bleibt stehen, sonst neu laden
+            if (!browser.getCefBrowser().getURL().startsWith(url)) browser.getCefBrowser().loadURL(url);
+        }
     }
 
     @Override
     public void tick() {
         super.tick();
         if (browser == null) setupBrowser();
-        checkClipboard();
+        // Texteingabe sicher eingeschaltet lassen
+        minecraft.textInputManager().startTextInput(this);
+        sendMouseMove();
+        if (onMarket()) {
+            if (ticks++ % 10 == 0) js(HOOK);
+            checkWarp();
+        }
+    }
+
+    private boolean onMarket() {
+        return browser != null && browser.getCefBrowser().getURL().startsWith(MARKET);
+    }
+
+    private void js(String code) {
+        CefBrowser cef = browser.getCefBrowser();
+        cef.executeJavaScript(code, cef.getURL(), 0);
+    }
+
+    private void checkWarp() {
+        Matcher marker = MARKER.matcher(browser.getCefBrowser().getURL());
+        if (!marker.find() || marker.group(1).equals(lastMarker)) return;
+        lastMarker = marker.group(1);
+        js("history.replaceState(history.state, '', location.pathname + location.search)");
+        String command = java.net.URLDecoder.decode(marker.group(2).replace("+", "%2B"),
+                java.nio.charset.StandardCharsets.UTF_8);
+        // Nur kurz nach einem eigenen Klick und nur echte Warp-Befehle
+        if (System.currentTimeMillis() > armedUntil || !WARP.matcher(command).matches()) return;
+        armedUntil = 0;
+        if (MarketMod.onMixelPixel() && minecraft.player != null) {
+            minecraft.player.connection.sendCommand(command.substring(1));
+            onClose();
+        }
     }
 
     /** 0 = ganz oben ausserhalb, 1 = ganz unten */
@@ -116,30 +191,6 @@ public class MarketScreen extends Screen {
         if (closingAt != 0 && p <= 0f) minecraft.gui.setScreen(null);
     }
 
-    private void checkClipboard() {
-        if (savedClipboard == null) return;
-        String text = minecraft.keyboardHandler.getClipboard().trim();
-        if (WARP.matcher(text).matches()) {
-            restoreClipboard();
-            if (MarketMod.onMixelPixel() && minecraft.player != null) {
-                minecraft.player.connection.sendCommand(text.substring(1));
-                onClose();
-            }
-        } else if (System.currentTimeMillis() > armedUntil) {
-            restoreClipboard();
-        }
-    }
-
-    private void restoreClipboard() {
-        if (savedClipboard == null) return;
-        // Nur zuruecksetzen, wenn nichts anderes kopiert wurde
-        String text = minecraft.keyboardHandler.getClipboard().trim();
-        if (!savedClipboard.isEmpty() && (text.isEmpty() || WARP.matcher(text).matches())) {
-            minecraft.keyboardHandler.setClipboard(savedClipboard);
-        }
-        savedClipboard = null;
-    }
-
     @Override
     public void onClose() {
         if (closingAt == 0) closingAt = System.currentTimeMillis();
@@ -147,7 +198,7 @@ public class MarketScreen extends Screen {
 
     @Override
     public void removed() {
-        restoreClipboard();
+        minecraft.textInputManager().stopTextInput(this);
         if (browser != null) browser.setFocus(false);
     }
 
@@ -178,10 +229,10 @@ public class MarketScreen extends Screen {
                 && event.y() >= panelY() && event.y() < panelY() + panelH();
         if (ready() && inside) {
             if (event.button() == 1) { // linke Maustaste (SDL)
-                if (savedClipboard == null) savedClipboard = minecraft.keyboardHandler.getClipboard();
-                minecraft.keyboardHandler.setClipboard("");
+                if (onMarket()) js(HOOK);
                 armedUntil = System.currentTimeMillis() + CLICK_WINDOW_MS;
             }
+            browser.setFocus(true);
             browser.onMouseClicked(toBrowser(event), doubled);
         }
         return true;
@@ -201,7 +252,17 @@ public class MarketScreen extends Screen {
 
     @Override
     public void mouseMoved(double x, double y) {
-        if (ready()) browser.onMouseMoved(browserX(x), browserY(y));
+        pendingX = browserX(x);
+        pendingY = browserY(y);
+        if (System.currentTimeMillis() - lastMoveAt >= 40) sendMouseMove();
+    }
+
+    // Nicht jede Mausbewegung schicken, sonst staut sich alles im Browser
+    private void sendMouseMove() {
+        if (pendingX < 0 || !ready()) return;
+        browser.onMouseMoved(pendingX, pendingY);
+        pendingX = -1;
+        lastMoveAt = System.currentTimeMillis();
     }
 
     @Override
@@ -210,8 +271,39 @@ public class MarketScreen extends Screen {
             onClose();
             return true;
         }
-        if (ready()) browser.onKeyPressed(event);
+        if (!ready()) return true;
+        int key = event.key();
+        if (key == SDLScancode.SDL_SCANCODE_BACKSPACE) {
+            js("document.execCommand('delete')");
+        } else if (key == SDLScancode.SDL_SCANCODE_RETURN || key == SDLScancode.SDL_SCANCODE_KP_ENTER) {
+            js("""
+                    (() => {
+                      const a = document.activeElement;
+                      if (!a) return;
+                      const e = new KeyboardEvent('keydown', {key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true});
+                      if (a.dispatchEvent(e) && a.form) a.form.requestSubmit();
+                    })();
+                    """);
+        } else if (event.hasControlDown() && key == SDLScancode.SDL_SCANCODE_V) {
+            insert(minecraft.keyboardHandler.getClipboard());
+        } else if (event.hasControlDown() && key == SDLScancode.SDL_SCANCODE_A) {
+            js("document.execCommand('selectAll')");
+        } else {
+            browser.onKeyPressed(event);
+        }
         return true;
+    }
+
+    // Schreibt den Text direkt ins Feld der Seite
+    private void insert(String text) {
+        StringBuilder quoted = new StringBuilder("\'");
+        for (char c : text.toCharArray()) quoted.append(String.format("\\u%04x", (int) c));
+        quoted.append('\'');
+        // Auf dem Markt: ohne Klick direkt ins Suchfeld schreiben
+        String focus = onMarket()
+                ? "const a = document.activeElement; if (!a || !a.matches('input,textarea')) document.querySelector('input:not([type=hidden]),textarea')?.focus();"
+                : "";
+        js("(() => {" + focus + "document.execCommand('insertText', false, " + quoted + ");})();");
     }
 
     @Override
@@ -222,7 +314,7 @@ public class MarketScreen extends Screen {
 
     @Override
     public boolean charTyped(CharacterEvent event) {
-        if (ready()) browser.onCharTyped(event);
+        if (ready()) insert(Character.toString(event.codepoint()));
         return true;
     }
 }

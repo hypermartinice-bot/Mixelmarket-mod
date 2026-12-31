@@ -13,7 +13,7 @@ import java.util.Locale;
 
 public class MarketMod implements ClientModInitializer {
 
-    private static boolean openRequested;
+    private static String requestedUrl;
 
     @Override
     public void onInitializeClient() {
@@ -23,22 +23,29 @@ public class MarketMod implements ClientModInitializer {
         // /market gibt es nur auf MixelPixel
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> {
             if (!onMixelPixel()) return;
-            dispatcher.register(ClientCommands.literal("market").executes(command -> {
-                openRequested = true;
-                return 1;
-            }));
+            dispatcher.register(ClientCommands.literal("market")
+                    .executes(command -> open(MarketScreen.MARKET))
+                    .then(ClientCommands.literal("vote")
+                            .then(ClientCommands.literal("1").executes(command -> open(MarketScreen.VOTE_1)))
+                            .then(ClientCommands.literal("2").executes(command -> open(MarketScreen.VOTE_2)))));
         });
 
         // Erst im naechsten Tick oeffnen, sonst schliesst der Chat das Fenster wieder
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (openRequested) {
-                openRequested = false;
-                if (onMixelPixel()) client.gui.setScreen(new MarketScreen());
+            if (requestedUrl != null) {
+                String url = requestedUrl;
+                requestedUrl = null;
+                if (onMixelPixel()) client.gui.setScreen(new MarketScreen(url));
             }
         });
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
                 client.execute(MarketScreen::destroyBrowser));
+    }
+
+    private static int open(String url) {
+        requestedUrl = url;
+        return 1;
     }
 
     static boolean onMixelPixel() {
