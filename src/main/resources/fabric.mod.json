@@ -1,11 +1,12 @@
 {
   "schemaVersion": 1,
   "id": "market",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "name": "Market",
   "description": "/market zeigt den Spielermarkt von MixelPixel im Spiel",
   "environment": "client",
   "mixins": ["market.mixins.json"],
+  "jars": [{ "file": "META-INF/jars/lyricsplus.jar" }],
   "entrypoints": { "client": ["net.mrtom.market.MarketMod"] },
   "depends": { "minecraft": "26.4.x", "fabric-api": "*", "mcef-modern": "*" }
 }

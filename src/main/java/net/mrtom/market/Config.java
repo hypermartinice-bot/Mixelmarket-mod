@@ -25,13 +25,6 @@ public class Config {
     public List<Shot> order = new ArrayList<>();
     public List<Shot> disabled = new ArrayList<>();
 
-    public boolean lyrics = false;
-    public int lyricsSize = 5;
-    public int lyricsHeight = 4;
-    public int lyricsDistance = 12;
-    public int lyricsColor = 0;
-    public int lyricsOffsetMs = 0;
-
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("market.json");
     private static Config instance;

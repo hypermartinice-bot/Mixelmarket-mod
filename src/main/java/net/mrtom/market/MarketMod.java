@@ -8,22 +8,21 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
-import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import com.mojang.blaze3d.platform.InputConstants;
 import org.lwjgl.sdl.SDLScancode;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.network.chat.Component;
 
-import java.util.List;
 import java.util.Locale;
 
 public class MarketMod implements ClientModInitializer {
 
     private static String requestedUrl;
     private static boolean requestedSettings;
+    private static boolean requestedLyrics;
     static KeyMapping afkKey;
 
     @Override
@@ -32,13 +31,15 @@ public class MarketMod implements ClientModInitializer {
         MCEFApi.initialize();
         registerCinematic();
 
-        // /market gibt es nur auf MixelPixel
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> {
-            if (!onMixelPixel()) return;
             dispatcher.register(ClientCommands.literal("market")
                     .executes(command -> open(MarketScreen.MARKET))
                     .then(ClientCommands.literal("afk").executes(command -> {
                         requestedSettings = true;
+                        return 1;
+                    }))
+                    .then(ClientCommands.literal("lyrics").executes(command -> {
+                        requestedLyrics = true;
                         return 1;
                     }))
                     .then(ClientCommands.literal("vote")
@@ -54,10 +55,13 @@ public class MarketMod implements ClientModInitializer {
             Cinematic.tick(client);
             // Dieselbe Taste schaltet an und aus
             if (pressed && !wasActive) Cinematic.start();
-            SkyLyrics.tick();
             if (requestedSettings) {
                 requestedSettings = false;
-                if (onMixelPixel()) client.gui.setScreen(new SettingsScreen());
+                client.gui.setScreen(new SettingsScreen());
+            }
+            if (requestedLyrics) {
+                requestedLyrics = false;
+                SettingsScreen.openLyrics(null);
             }
             if (requestedUrl != null) {
                 String url = requestedUrl;
@@ -70,7 +74,6 @@ public class MarketMod implements ClientModInitializer {
                 client.execute(() -> {
                     MarketScreen.destroyBrowser();
                     Cinematic.stop();
-                    SkyLyrics.stop();
                 }));
     }
 
@@ -79,20 +82,7 @@ public class MarketMod implements ClientModInitializer {
         afkKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.market.afk",
                 InputConstants.Type.KEYBOARD, SDLScancode.SDL_SCANCODE_RALT, category));
 
-        // Vanilla-HUD waehrend der Kamerafahrt ausblenden
-        for (Identifier id : List.of(VanillaHudElements.MISC_OVERLAYS, VanillaHudElements.CROSSHAIR,
-                VanillaHudElements.ARMOR_BAR, VanillaHudElements.HEALTH_BAR, VanillaHudElements.FOOD_BAR,
-                VanillaHudElements.AIR_BAR, VanillaHudElements.MOUNT_HEALTH, VanillaHudElements.INFO_BAR,
-                VanillaHudElements.EXPERIENCE_LEVEL, VanillaHudElements.HOTBAR,
-                VanillaHudElements.HELD_ITEM_TOOLTIP, VanillaHudElements.MOB_EFFECTS,
-                VanillaHudElements.BOSS_BAR, VanillaHudElements.SCOREBOARD, VanillaHudElements.OVERLAY_MESSAGE,
-                VanillaHudElements.TITLE_AND_SUBTITLE, VanillaHudElements.CHAT)) {
-            HudElementRegistry.replaceElement(id, old -> graphics -> {
-                if (!Cinematic.hideHud()) old.extractRenderState(graphics);
-            });
-        }
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("market", "cinematic"), Cinematic::renderOverlay);
-        LevelRenderEvents.COLLECT_SUBMITS.register(SkyLyrics::render);
     }
 
     private static String playerName() {
@@ -100,6 +90,13 @@ public class MarketMod implements ClientModInitializer {
     }
 
     private static int open(String url) {
+        Minecraft client = Minecraft.getInstance();
+        if (!onMixelPixel()) {
+            if (client.player != null) {
+                client.player.sendOverlayMessage(Component.literal("§cGeht nur auf MixelPixel.net"));
+            }
+            return 1;
+        }
         requestedUrl = url;
         return 1;
     }

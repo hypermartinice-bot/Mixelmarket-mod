@@ -1,37 +1,64 @@
 package net.mrtom.market;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import com.mojang.blaze3d.platform.InputConstants;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
-/** Menue fuer Kamerafahrt und Sky Lyrics */
+/** Menue im dunklen Stil mit Schaltern und Schiebereglern */
 public class SettingsScreen extends Screen {
 
-    private static final String[] PAGES = {"Kamerafahrt", "Reihenfolge", "Sky Lyrics"};
+    private static final int ACCENT = 0xFF5EEAD4;
+    private static final int PANEL = 0xF00E141B;
+    private static final int CARD = 0xFF182029;
+    private static final int MUTED = 0xFF8FA3B0;
+    private static final int WHITE = 0xFFF2F6F8;
+    private static final int ROW = 24;
+    private static final String[] TABS = {"Kamerafahrt", "Einstellungen", "Sky Lyrics"};
 
-    private record Row(int y, String label) {}
+    private enum Type { HEADER, TOGGLE, SLIDER, BUTTON }
 
-    private final List<Row> rows = new ArrayList<>();
-    private int page;
-    private int rowY;
-    private int step;
+    private static final class Entry {
+        Type type;
+        String label;
+        Supplier<Boolean> on;
+        Runnable click;
+        Supplier<Integer> value;
+        IntConsumer set;
+        int min, max;
+        String unit;
+        Supplier<String> text;
+        Runnable moveUp;
+    }
+
+    private final List<Entry> entries = new ArrayList<>();
+    private int tab;
+    private double scroll;
+    private Entry dragging;
     private boolean waitingForKey;
 
     public SettingsScreen() {
-        super(Component.literal("Einstellungen"));
+        super(Component.literal("Market"));
     }
 
-    private int left() { return width / 2 - 150; }
+    private int panelW() { return Math.min(420, width - 20); }
+    private int panelH() { return Math.min(260, height - 20); }
+    private int left() { return (width - panelW()) / 2; }
+    private int top() { return (height - panelH()) / 2; }
+    private int listX() { return left() + 108; }
+    private int listW() { return panelW() - 116; }
+    private int listY() { return top() + 34; }
+    private int listH() { return panelH() - 42; }
 
     @Override
     protected void init() {
@@ -39,125 +66,238 @@ public class SettingsScreen extends Screen {
     }
 
     private void rebuild() {
-        clearWidgets();
-        rows.clear();
+        entries.clear();
         Config c = Config.get();
-        for (int i = 0; i < PAGES.length; i++) {
-            int target = i;
-            button(left() + i * 101, 8, 98, (page == i ? "> " : "") + PAGES[i], () -> page = target);
-        }
-        step = Math.max(13, Math.min(22, (height - 62) / 11));
-        rowY = 34;
-        if (page == 0) {
-            row("Kamerafahrt jetzt starten");
-            button(left() + 190, rowY, 110, "Start", () -> {
+        if (tab == 0) {
+            header("STARTEN");
+            button("Kamerafahrt jetzt starten", () -> "Start", () -> {
                 minecraft.gui.setScreen(null);
                 Cinematic.start();
             });
-            next();
-            row("Taste an/aus");
-            button(left() + 190, rowY, 88,
-                    waitingForKey ? "Taste..." : MarketMod.afkKey.getTranslatedKeyMessage().getString(),
+            button("Taste an/aus",
+                    () -> waitingForKey ? "Taste drücken..." : MarketMod.afkKey.getTranslatedKeyMessage().getString(),
                     () -> waitingForKey = true);
-            button(left() + 280, rowY, 20, "x", () -> bind(InputConstants.UNKNOWN));
-            next();
+            header("VON SELBST");
             toggle("Starten, wenn du AFK bist", () -> c.autoAfk, v -> c.autoAfk = v);
-            number("Start nach (s)", () -> c.afkSeconds, v -> c.afkSeconds = v, 10, 10, 600);
-            toggle("Auch im Chat und Pause-Menue", () -> c.inMenus, v -> c.inMenus = v);
+            slider("Start nach", () -> c.afkSeconds, v -> c.afkSeconds = v, 10, 600, " s");
+            toggle("Auch im Chat und Pause-Menü", () -> c.inMenus, v -> c.inMenus = v);
+            header("BILD");
             toggle("Schwarze Balken", () -> c.bars, v -> c.bars = v);
             toggle("HUD ausblenden", () -> c.hideHud, v -> c.hideHud = v);
             toggle("AFK-Zeit anzeigen", () -> c.showTime, v -> c.showTime = v);
-        } else if (page == 1) {
-            number("Dauer je Einstellung (s)", () -> c.shotSeconds, v -> c.shotSeconds = v, 1, 3, 60);
-            row("Einstellungen laufen");
-            button(left() + 190, rowY, 110, c.random ? "Zufaellig" : "Meine Reihenfolge", () -> c.random = !c.random);
-            next();
+        } else if (tab == 1) {
+            header("REIHENFOLGE");
+            slider("Dauer je Einstellung", () -> c.shotSeconds, v -> c.shotSeconds = v, 3, 60, " s");
+            button("Einstellungen laufen", () -> c.random ? "Zufällig" : "Meine Reihenfolge", () -> c.random = !c.random);
             toggle("Mit Umgebung", () -> c.environment, v -> c.environment = v);
             toggle("Mit Tieren und Monstern", () -> c.mobs, v -> c.mobs = v);
-            step = Math.max(12, Math.min(20, (height - rowY - 30) / c.order.size()));
+            header("KAMERAFAHRTEN");
             for (int i = 0; i < c.order.size(); i++) {
                 Shot shot = c.order.get(i);
                 int index = i;
-                row(shot.title);
-                button(left() + 190, rowY, 60, c.disabled.contains(shot) ? "AUS" : "AN", () -> {
-                    if (!c.disabled.remove(shot)) c.disabled.add(shot);
+                Entry entry = toggle(shot.title, () -> !c.disabled.contains(shot), v -> {
+                    c.disabled.remove(shot);
+                    if (!v) c.disabled.add(shot);
                 });
-                if (index > 0) button(left() + 254, rowY, 46, "hoch", () -> Collections.swap(c.order, index, index - 1));
-                next();
+                if (index > 0) entry.moveUp = () -> Collections.swap(c.order, index, index - 1);
             }
-        } else {
-            toggle("Sky Lyrics (sendet Liedname an lrclib.net)", () -> c.lyrics, v -> c.lyrics = v);
-            number("Groesse", () -> c.lyricsSize, v -> c.lyricsSize = v, 1, 1, 15);
-            number("Hoehe", () -> c.lyricsHeight, v -> c.lyricsHeight = v, 1, 0, 30);
-            number("Entfernung", () -> c.lyricsDistance, v -> c.lyricsDistance = v, 2, 4, 40);
-            number("Zeitversatz (ms)", () -> c.lyricsOffsetMs, v -> c.lyricsOffsetMs = v, 250, -5000, 5000);
-            row("Farbe");
-            button(left() + 190, rowY, 110, SkyLyrics.COLOR_NAMES[Math.floorMod(c.lyricsColor, SkyLyrics.COLORS.length)],
-                    () -> c.lyricsColor = (c.lyricsColor + 1) % SkyLyrics.COLORS.length);
-            next();
         }
-        button(width / 2 - 50, height - 24, 100, "Fertig", this::onClose);
     }
 
-    private void row(String label) {
-        rows.add(new Row(rowY, label));
+    private Entry add(Type type, String label) {
+        Entry e = new Entry();
+        e.type = type;
+        e.label = label;
+        entries.add(e);
+        return e;
     }
 
-    private void next() {
-        rowY += step;
+    private void header(String label) {
+        add(Type.HEADER, label);
     }
 
-    private void button(int x, int y, int w, String text, Runnable action) {
-        int h = y < 34 || step == 0 ? 20 : Math.min(20, step - 1);
-        addRenderableWidget(Button.builder(Component.literal(text), b -> {
-            action.run();
-            if (minecraft.gui.screen() == this) rebuild();
-        }).bounds(x, y, w, h).build());
+    private Entry toggle(String label, Supplier<Boolean> get, Consumer<Boolean> set) {
+        Entry e = add(Type.TOGGLE, label);
+        e.on = get;
+        e.click = () -> set.accept(!get.get());
+        return e;
     }
 
-    private void toggle(String label, Supplier<Boolean> get, Consumer<Boolean> set) {
-        row(label);
-        button(left() + 240, rowY, 60, get.get() ? "AN" : "AUS", () -> set.accept(!get.get()));
-        next();
+    private void slider(String label, Supplier<Integer> get, IntConsumer set, int min, int max, String unit) {
+        Entry e = add(Type.SLIDER, label);
+        e.value = get;
+        e.set = set;
+        e.min = min;
+        e.max = max;
+        e.unit = unit;
     }
 
-    private void number(String label, Supplier<Integer> get, Consumer<Integer> set, int by, int min, int max) {
-        row(label);
-        button(left() + 190, rowY, 24, "-", () -> set.accept(Math.max(min, get.get() - by)));
-        button(left() + 276, rowY, 24, "+", () -> set.accept(Math.min(max, get.get() + by)));
-        rows.add(new Row(rowY, "\u0000" + get.get()));
-        next();
+    private void button(String label, Supplier<String> text, Runnable click) {
+        Entry e = add(Type.BUTTON, label);
+        e.text = text;
+        e.click = click;
     }
 
-    private void bind(InputConstants.Key key) {
-        MarketMod.afkKey.setKey(key);
-        KeyMapping.resetMapping();
-        minecraft.options.save();
-        waitingForKey = false;
+    // Rechteck mit abgerundeten Ecken
+    private static void round(GuiGraphicsExtractor g, int x, int y, int w, int h, int color) {
+        g.fill(x + 2, y, x + w - 2, y + 1, color);
+        g.fill(x + 1, y + 1, x + w - 1, y + 2, color);
+        g.fill(x, y + 2, x + w, y + h - 2, color);
+        g.fill(x + 1, y + h - 2, x + w - 1, y + h - 1, color);
+        g.fill(x + 2, y + h - 1, x + w - 2, y + h, color);
+    }
+
+    private static boolean over(double mx, double my, int x, int y, int w, int h) {
+        return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        double mx = minecraft.mouseHandler.xpos() * width / minecraft.getWindow().getScreenWidth();
+        double my = minecraft.mouseHandler.ypos() * height / minecraft.getWindow().getScreenHeight();
+        g.fill(0, 0, width, height, 0x70000000);
+        round(g, left(), top(), panelW(), panelH(), PANEL);
+        g.text(font, "MARKET", left() + 12, top() + 12, ACCENT);
+        g.text(font, TABS[tab], listX(), top() + 12, WHITE);
+
+        for (int i = 0; i < TABS.length; i++) {
+            int y = top() + 34 + i * 22;
+            boolean hover = over(mx, my, left() + 8, y, 92, 19);
+            if (tab == i || hover) round(g, left() + 8, y, 92, 19, tab == i ? 0xFF1F4A47 : CARD);
+            g.text(font, TABS[i], left() + 14, y + 6, tab == i ? ACCENT : MUTED);
+        }
+
+        g.enableScissor(listX(), listY(), listX() + listW(), listY() + listH());
+        int y = listY() - (int) scroll;
+        for (Entry e : entries) {
+            if (e.type == Type.HEADER) {
+                g.text(font, e.label, listX() + 2, y + 10, ACCENT);
+                y += ROW;
+                continue;
+            }
+            round(g, listX(), y, listW(), ROW - 3, CARD);
+            g.text(font, e.label, listX() + 8, y + 7, WHITE);
+            int right = listX() + listW() - 8;
+            if (e.type == Type.TOGGLE) {
+                boolean on = e.on.get();
+                round(g, right - 26, y + 5, 26, 12, on ? ACCENT : 0xFF3A4652);
+                round(g, on ? right - 12 : right - 24, y + 6, 10, 10, on ? 0xFF0E2A27 : WHITE);
+                if (e.moveUp != null) g.text(font, "▲", right - 44, y + 7, MUTED);
+            } else if (e.type == Type.SLIDER) {
+                int barX = right - 120;
+                int filled = (e.value.get() - e.min) * 80 / (e.max - e.min);
+                g.fill(barX, y + 10, barX + 80, y + 12, 0xFF3A4652);
+                g.fill(barX, y + 10, barX + filled, y + 12, ACCENT);
+                round(g, barX + filled - 4, y + 7, 8, 8, WHITE);
+                String text = e.value.get() + e.unit;
+                g.text(font, text, right - font.width(text), y + 7, MUTED);
+            } else {
+                String text = e.text.get();
+                int w = Math.max(56, font.width(text) + 14);
+                round(g, right - w, y + 3, w, 15, over(mx, my, right - w, y + 3, w, 15) ? 0xFF2D6A64 : 0xFF1F4A47);
+                g.centeredText(font, text, right - w / 2, y + 7, ACCENT);
+            }
+            y += ROW;
+        }
+        g.disableScissor();
+
+        if (tab == 2) {
+            g.text(font, "Karaoke-Text in der Welt mit LyricsPlus", listX() + 2, listY() + 6, MUTED);
+            boolean hover = over(mx, my, listX(), listY() + 24, listW(), 26);
+            round(g, listX(), listY() + 24, listW(), 26, hover ? 0xFF2D6A64 : 0xFF1F4A47);
+            g.centeredText(font, "Presets & Einstellungen öffnen", listX() + listW() / 2, listY() + 33, ACCENT);
+        }
+    }
+
+    private void maxScroll(double wanted) {
+        scroll = Math.max(0, Math.min(wanted, Math.max(0, entries.size() * ROW - listH())));
+    }
+
+    private void slide(Entry e, double mx) {
+        int barX = listX() + listW() - 128;
+        double part = Math.max(0, Math.min(1, (mx - barX) / 80.0));
+        e.set.accept((int) Math.round(e.min + part * (e.max - e.min)));
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
+        if (event.button() != 1) return true; // nur linke Maustaste
+        double mx = event.x();
+        double my = event.y();
+        for (int i = 0; i < TABS.length; i++) {
+            if (over(mx, my, left() + 8, top() + 34 + i * 22, 92, 19)) {
+                tab = i;
+                scroll = 0;
+                waitingForKey = false;
+                rebuild();
+                return true;
+            }
+        }
+        if (tab == 2) {
+            if (over(mx, my, listX(), listY() + 24, listW(), 26)) openLyrics(this);
+            return true;
+        }
+        if (!over(mx, my, listX(), listY(), listW(), listH())) return true;
+        int index = (int) ((my - listY() + scroll) / ROW);
+        if (index < 0 || index >= entries.size()) return true;
+        Entry e = entries.get(index);
+        int right = listX() + listW() - 8;
+        if (e.type == Type.SLIDER) {
+            if (mx >= right - 134 && mx <= right - 34) {
+                dragging = e;
+                slide(e, mx);
+            }
+        } else if (e.moveUp != null && mx >= right - 50 && mx < right - 30) {
+            e.moveUp.run();
+            rebuild();
+        } else if (e.click != null) {
+            e.click.run();
+        }
+        return true;
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (dragging != null) slide(dragging, event.x());
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        dragging = null;
+        return true;
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        maxScroll(scroll - vertical * ROW);
+        return true;
+    }
+
+    /** Oeffnet das Menue der mitgelieferten Mod LyricsPlus (MIT, von FRK) */
+    static void openLyrics(Screen parent) {
+        try {
+            Object ui = Class.forName("com.lyricsplus.gui.SettingsScreen").getMethod("create").invoke(null);
+            var constructor = Class.forName("com.lyricsplus.mc.LpScreen").getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            net.minecraft.client.Minecraft.getInstance().gui.setScreen((Screen) constructor.newInstance(ui, parent));
+        } catch (Exception e) {
+            System.err.println("market: LyricsPlus kann nicht geöffnet werden: " + e);
+        }
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
         if (waitingForKey) {
-            if (event.isEscape()) waitingForKey = false;
-            else bind(InputConstants.getKey(event));
-            rebuild();
+            if (!event.isEscape()) {
+                MarketMod.afkKey.setKey(InputConstants.getKey(event));
+                KeyMapping.resetMapping();
+                minecraft.options.save();
+            }
+            waitingForKey = false;
             return true;
         }
         return super.keyPressed(event);
-    }
-
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics) {
-        graphics.fill(left() - 10, 4, left() + 310, height - 2, 0xC0101820);
-        super.extractRenderState(graphics);
-        for (Row row : rows) {
-            if (row.label.startsWith("\u0000")) {
-                graphics.centeredText(font, row.label.substring(1), left() + 245, row.y + 3, 0xFF7CF0C4);
-            } else {
-                graphics.text(font, row.label, left(), row.y + 3, 0xFFFFFFFF);
-            }
-        }
     }
 
     @Override

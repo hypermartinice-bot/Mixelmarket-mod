@@ -48,7 +48,7 @@ public class Cinematic {
 
     public static void start() {
         Minecraft mc = Minecraft.getInstance();
-        if (active || mc.player == null || !MarketMod.onMixelPixel()) return;
+        if (active || mc.player == null) return;
         active = true;
         waitForRelease = true;
         startedAt = System.currentTimeMillis();
