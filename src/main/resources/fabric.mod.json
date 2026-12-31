@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "market",
+  "version": "1.0.0",
+  "name": "Market",
+  "description": "/market zeigt den Spielermarkt von MixelPixel im Spiel",
+  "environment": "client",
+  "entrypoints": { "client": ["net.mrtom.market.MarketMod"] },
+  "depends": { "minecraft": "26.4.x", "fabric-api": "*", "mcef-modern": "*" }
+}
