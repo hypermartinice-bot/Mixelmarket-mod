@@ -44,6 +44,8 @@ public class SettingsScreen extends Screen {
     private final List<Entry> entries = new ArrayList<>();
     private int tab;
     private double scroll;
+    private double hoverX;
+    private double hoverY;
     private Entry dragging;
     private boolean waitingForKey;
 
@@ -153,8 +155,8 @@ public class SettingsScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g) {
-        double mx = minecraft.mouseHandler.xpos() * width / minecraft.getWindow().getScreenWidth();
-        double my = minecraft.mouseHandler.ypos() * height / minecraft.getWindow().getScreenHeight();
+        double mx = hoverX;
+        double my = hoverY;
         g.fill(0, 0, width, height, 0x70000000);
         round(g, left(), top(), panelW(), panelH(), PANEL);
         g.text(font, "MARKET", left() + 12, top() + 12, ACCENT);
@@ -217,6 +219,12 @@ public class SettingsScreen extends Screen {
         int barX = listX() + listW() - 128;
         double part = Math.max(0, Math.min(1, (mx - barX) / 80.0));
         e.set.accept((int) Math.round(e.min + part * (e.max - e.min)));
+    }
+
+    @Override
+    public void mouseMoved(double x, double y) {
+        hoverX = x;
+        hoverY = y;
     }
 
     @Override
