@@ -50,7 +50,12 @@ public class SettingsScreen extends Screen {
     private boolean waitingForKey;
 
     public SettingsScreen() {
+        this(0);
+    }
+
+    SettingsScreen(int startTab) {
         super(Component.literal("Market"));
+        tab = startTab;
     }
 
     private int panelW() { return Math.min(420, width - 20); }
@@ -87,6 +92,22 @@ public class SettingsScreen extends Screen {
             toggle("Schwarze Balken", () -> c.bars, v -> c.bars = v);
             toggle("HUD ausblenden", () -> c.hideHud, v -> c.hideHud = v);
             toggle("AFK-Zeit anzeigen", () -> c.showTime, v -> c.showTime = v);
+        } else if (tab == 2) {
+            header("ANZEIGE");
+            toggle("Text am Bildschirm", Lyrics::screenText, v -> Lyrics.texts(v, Lyrics.worldText()));
+            toggle("Schwebender Text", Lyrics::worldText, v -> Lyrics.texts(Lyrics.screenText(), v));
+            toggle("Verdeckt? Dann auf den Boden", () -> c.floorLyrics, v -> c.floorLyrics = v);
+            toggle("Durch Blöcke sichtbar", () -> Lyrics.flag("worldThroughWalls"),
+                    v -> Lyrics.set("worldThroughWalls", v));
+            header("STIL");
+            button("Preset", () -> Lyrics.presetName(c.lyricsPreset),
+                    () -> c.lyricsPreset = Lyrics.nextPreset(c.lyricsPreset));
+            button("Platzierung", () -> Lyrics.choice("worldPlacement"), () -> Lyrics.cycle("worldPlacement"));
+            slider("Entfernung", () -> Lyrics.number("worldDistance"), v -> Lyrics.set("worldDistance", v), 6, 50, "");
+            slider("Textgröße", () -> Lyrics.number("worldScale"), v -> Lyrics.set("worldScale", v), 50, 200, " %");
+            slider("Timing", () -> Lyrics.number("offsetMs"), v -> Lyrics.set("offsetMs", v), -3000, 3000, " ms");
+            header("MEHR");
+            button("Alle Lyrics-Optionen", () -> "Öffnen", () -> openLyrics(this));
         } else if (tab == 1) {
             header("REIHENFOLGE");
             slider("Dauer je Einstellung", () -> c.shotSeconds, v -> c.shotSeconds = v, 3, 60, " s");
@@ -202,13 +223,6 @@ public class SettingsScreen extends Screen {
             y += ROW;
         }
         g.disableScissor();
-
-        if (tab == 2) {
-            g.text(font, "Karaoke-Text in der Welt mit LyricsPlus", listX() + 2, listY() + 6, MUTED);
-            boolean hover = over(mx, my, listX(), listY() + 24, listW(), 26);
-            round(g, listX(), listY() + 24, listW(), 26, hover ? 0xFF2D6A64 : 0xFF1F4A47);
-            g.centeredText(font, "Presets & Einstellungen öffnen", listX() + listW() / 2, listY() + 33, ACCENT);
-        }
     }
 
     private void maxScroll(double wanted) {
@@ -240,10 +254,6 @@ public class SettingsScreen extends Screen {
                 rebuild();
                 return true;
             }
-        }
-        if (tab == 2) {
-            if (over(mx, my, listX(), listY() + 24, listW(), 26)) openLyrics(this);
-            return true;
         }
         if (!over(mx, my, listX(), listY(), listW(), listH())) return true;
         int index = (int) ((my - listY() + scroll) / ROW);

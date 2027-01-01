@@ -19,6 +19,8 @@ public class Config {
     public boolean hideHud = true;
     public boolean showTime = true;
     public int shotSeconds = 10;
+    public boolean floorLyrics = true;
+    public int lyricsPreset = -1;
     public boolean random = true;
     public boolean environment = true;
     public boolean mobs = true;

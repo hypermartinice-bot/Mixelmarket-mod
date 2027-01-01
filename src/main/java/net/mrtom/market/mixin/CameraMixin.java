@@ -13,6 +13,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class CameraMixin {
 
     @Shadow
+    private boolean detached;
+
+    @Shadow
     protected abstract void setPosition(Vec3 position);
 
     @Shadow
@@ -25,6 +28,7 @@ abstract class CameraMixin {
         Vec3 look = camera[1].subtract(camera[0]);
         float yaw = (float) Math.toDegrees(Math.atan2(-look.x, look.z));
         float pitch = (float) -Math.toDegrees(Math.atan2(look.y, Math.sqrt(look.x * look.x + look.z * look.z)));
+        detached = true; // eigener Skin wird immer gezeichnet
         setRotation(yaw, pitch);
         setPosition(camera[0]);
     }
